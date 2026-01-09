@@ -1,7 +1,8 @@
-using Skyline.HttpServer;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Skyline.HttpServer;
+using Skyline.HttpServer.Routing;
 
 namespace Skyline.HttpServer.Tests;
 
@@ -75,6 +76,74 @@ public class HttpServerTests
 
         await server.StopAsync();
         Assert.False(server.IsRunning);
+    }
+
+    [Fact]
+    public async Task ServerProcessesHttp2Request()
+    {
+        var port = GetFreeTcpPort();
+        var options = new HttpServerOptions
+        {
+            EndPoint = new IPEndPoint(IPAddress.Loopback, port)
+        };
+
+        await using var server = new HttpServer(options);
+        var receivedVersion = new TaskCompletionSource<Version>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await server.StartAsync(context =>
+        {
+            receivedVersion.TrySetResult(context.Request.Version);
+            context.Response.SetHeader("Content-Type", "text/plain");
+            context.Response.WriteBody("hi");
+            return ValueTask.CompletedTask;
+        });
+
+        var response = await SendRawHttpRequestAsync(port, "GET / HTTP/2\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        var version = await receivedVersion.Task;
+
+        Assert.Contains("HTTP/2 200 OK", response);
+        Assert.DoesNotContain("Connection:", response);
+        Assert.Equal(new Version(2, 0), version);
+
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task ServerSupportsApplicationBuilderRouting()
+    {
+        var port = GetFreeTcpPort();
+        var options = new HttpServerOptions
+        {
+            EndPoint = new IPEndPoint(IPAddress.Loopback, port)
+        };
+
+        await using var server = new HttpServer(options);
+
+        var app = new HttpApplicationBuilder();
+        app.UseRouting(endpoints =>
+        {
+            endpoints.MapGet("/hello", ctx =>
+            {
+                ctx.Response.SetHeader("Content-Type", "text/plain");
+                ctx.Response.WriteBody("hi");
+                return ValueTask.CompletedTask;
+            });
+        });
+        app.Run(context =>
+        {
+            context.Response.SetStatus(404);
+            context.Response.WriteBody("Not Found");
+            return ValueTask.CompletedTask;
+        });
+
+        await server.StartAsync(app);
+
+        var response = await SendRawHttpRequestAsync(port, "GET /hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+
+        Assert.Contains("HTTP/1.1 200 OK", response);
+        Assert.Contains("hi", response);
+
+        await server.StopAsync();
     }
 
     [Fact]

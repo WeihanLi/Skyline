@@ -36,12 +36,9 @@ public sealed class HttpServer : IAsyncDisposable
     /// <summary>
     /// Binds the server and starts accepting connections, invoking <paramref name="handler"/> for each request.
     /// </summary>
-    public async Task StartAsync(Func<HttpContext, ValueTask> handler, CancellationToken cancellationToken = default)
+    public async Task StartAsync(RequestDelegate handler, CancellationToken cancellationToken = default)
     {
-        if (handler is null)
-        {
-            throw new ArgumentNullException(nameof(handler));
-        }
+        ArgumentNullException.ThrowIfNull(handler);
 
         if (_listenSocket is not null)
         {
@@ -130,7 +127,7 @@ public sealed class HttpServer : IAsyncDisposable
     }
 
     // Central accept loop: each accepted socket is handed off to a worker task for HTTP processing.
-    private async Task AcceptLoopAsync(Socket listenSocket, Func<HttpContext, ValueTask> handler, CancellationToken serverCancellation)
+    private async Task AcceptLoopAsync(Socket listenSocket, RequestDelegate handler, CancellationToken serverCancellation)
     {
         while (!serverCancellation.IsCancellationRequested)
         {
@@ -193,7 +190,7 @@ public sealed class HttpServer : IAsyncDisposable
         client.LingerState = new LingerOption(false, 0);
     }
 
-    private async Task HandleConnectionAsync(Socket client, Func<HttpContext, ValueTask> handler, CancellationToken serverCancellation)
+    private async Task HandleConnectionAsync(Socket client, RequestDelegate handler, CancellationToken serverCancellation)
     {
         using var _ = client;
         // Rent a reusable buffer for parsing; it grows on demand and is returned at the end of the connection.
